@@ -1,0 +1,62 @@
+import type { Expense, User } from '@aa-pay/shared'
+
+interface Props {
+  expenses: Expense[]
+  users: User[]
+}
+
+const yuan = (cents: number) => `¥${(cents / 100).toFixed(2)}`
+
+export function ExpenseList({ expenses, users }: Props) {
+  const userMap = new Map(users.map((u) => [u.id, u]))
+
+  return (
+    <section className="space-y-2.5">
+      <h2 className="text-sm font-semibold text-zinc-700">
+        费用项 <span className="text-zinc-400 font-normal">({expenses.length})</span>
+      </h2>
+      {expenses.length === 0 ? (
+        <p className="text-sm text-zinc-400 py-4 text-center bg-white rounded-lg border border-dashed border-zinc-200">
+          暂无费用
+        </p>
+      ) : (
+        <ul className="space-y-2">
+          {expenses.map((e) => {
+            const payer = userMap.get(e.payerId)
+            return (
+              <li
+                key={e.id}
+                className="bg-white border border-zinc-200 rounded-xl p-3.5 space-y-2"
+              >
+                <div className="flex items-baseline justify-between">
+                  <span className="font-medium text-zinc-900">{e.title}</span>
+                  <span className="text-lg font-semibold text-zinc-900 tabular-nums">
+                    {yuan(e.amountCents)}
+                  </span>
+                </div>
+                <div className="text-xs text-zinc-500">
+                  <span className="text-zinc-700 font-medium">
+                    {payer?.name ?? '?'}
+                  </span>
+                  <span className="mx-1">付款</span>
+                  <span className="mx-1 text-zinc-300">·</span>
+                  <span>{e.participantIds.length} 人分摊</span>
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  {e.participantIds.map((pid) => (
+                    <span
+                      key={pid}
+                      className="text-xs px-2 py-0.5 rounded bg-zinc-100 text-zinc-600"
+                    >
+                      {userMap.get(pid)?.name ?? pid.slice(0, 4)}
+                    </span>
+                  ))}
+                </div>
+              </li>
+            )
+          })}
+        </ul>
+      )}
+    </section>
+  )
+}
