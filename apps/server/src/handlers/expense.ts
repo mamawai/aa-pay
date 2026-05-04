@@ -2,6 +2,7 @@ import type { Server, Socket } from 'socket.io'
 import type { ClientToServerEvents, ServerToClientEvents } from '@aa-pay/shared'
 import { roomStore } from '../store/roomStore'
 import { sessionStore } from '../store/sessionStore'
+import { computeSettlement } from '../lib/state'
 
 type Sock = Socket<ClientToServerEvents, ServerToClientEvents>
 type Io = Server<ClientToServerEvents, ServerToClientEvents>
@@ -57,8 +58,7 @@ export function registerExpenseHandlers(io: Io, socket: Sock): void {
 
     ack({ ok: true, data: { id: expense.id } })
     io.to(session.roomId).emit('expense:changed', expense)
-    // settlement 重算入口：M5 接入实际算法，当前先推空数组以保持事件流通
-    io.to(session.roomId).emit('settlement:update', [])
+    io.to(session.roomId).emit('settlement:update', computeSettlement(session.roomId))
   })
 
   socket.on('expense:update', (payload) => {
@@ -103,7 +103,7 @@ export function registerExpenseHandlers(io: Io, socket: Sock): void {
     const expense = roomStore.updateExpense(session.roomId, payload.id, patch)
     if (!expense) return
     io.to(session.roomId).emit('expense:changed', expense)
-    io.to(session.roomId).emit('settlement:update', [])
+    io.to(session.roomId).emit('settlement:update', computeSettlement(session.roomId))
   })
 
   socket.on('expense:delete', (payload) => {
@@ -112,7 +112,7 @@ export function registerExpenseHandlers(io: Io, socket: Sock): void {
     const ok = roomStore.deleteExpense(session.roomId, payload.id)
     if (!ok) return
     io.to(session.roomId).emit('expense:deleted', { id: payload.id })
-    io.to(session.roomId).emit('settlement:update', [])
+    io.to(session.roomId).emit('settlement:update', computeSettlement(session.roomId))
   })
 
   // 当前用户对某费用举手/取消举手
@@ -126,6 +126,6 @@ export function registerExpenseHandlers(io: Io, socket: Sock): void {
     )
     if (!expense) return
     io.to(session.roomId).emit('expense:changed', expense)
-    io.to(session.roomId).emit('settlement:update', [])
+    io.to(session.roomId).emit('settlement:update', computeSettlement(session.roomId))
   })
 }
