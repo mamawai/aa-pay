@@ -3,6 +3,7 @@ import { createServer } from 'node:http'
 import { Server } from 'socket.io'
 import type { ClientToServerEvents, ServerToClientEvents } from '@aa-pay/shared'
 import { registerRoomHandlers } from './handlers/room'
+import { registerExpenseHandlers } from './handlers/expense'
 import { registerConnectionHandlers } from './handlers/connection'
 
 const PORT = Number(process.env.PORT ?? 4000)
@@ -29,6 +30,7 @@ const io = new Server<ClientToServerEvents, ServerToClientEvents>(httpServer, {
 io.on('connection', (socket) => {
   console.log(`[ws] connected: ${socket.id}`)
   registerRoomHandlers(io, socket)
+  registerExpenseHandlers(io, socket)
   registerConnectionHandlers(io, socket)
 })
 

@@ -1,4 +1,5 @@
-import type { Room, User } from '@aa-pay/shared'
+import type { Expense, Room, User } from '@aa-pay/shared'
+import { nanoid } from 'nanoid'
 
 // 房间内存表：服务端是数据真相源，所有变更先改这里再广播
 class RoomStore {
@@ -93,6 +94,80 @@ class RoomStore {
     if (patch.online !== undefined) user.online = patch.online
     room.updatedAt = Date.now()
     return user
+  }
+
+  // 添加费用项；id 由服务端生成（8 位 nanoid，房间内重复概率极低）
+  addExpense(
+    roomId: string,
+    expense: {
+      title: string
+      amountCents: number
+      payerId: string
+      participantIds: string[]
+    },
+  ): Expense | undefined {
+    const room = this.rooms.get(roomId)
+    if (!room) return undefined
+    const newExp: Expense = {
+      id: nanoid(8),
+      title: expense.title,
+      amountCents: expense.amountCents,
+      payerId: expense.payerId,
+      participantIds: [...expense.participantIds],
+      createdAt: Date.now(),
+    }
+    room.expenses.push(newExp)
+    room.updatedAt = Date.now()
+    return newExp
+  }
+
+  updateExpense(
+    roomId: string,
+    expenseId: string,
+    patch: Partial<Pick<Expense, 'title' | 'amountCents' | 'payerId' | 'participantIds'>>,
+  ): Expense | undefined {
+    const room = this.rooms.get(roomId)
+    if (!room) return undefined
+    const exp = room.expenses.find((e) => e.id === expenseId)
+    if (!exp) return undefined
+    if (patch.title !== undefined) exp.title = patch.title
+    if (patch.amountCents !== undefined) exp.amountCents = patch.amountCents
+    if (patch.payerId !== undefined) exp.payerId = patch.payerId
+    if (patch.participantIds !== undefined) {
+      exp.participantIds = [...patch.participantIds]
+    }
+    room.updatedAt = Date.now()
+    return exp
+  }
+
+  deleteExpense(roomId: string, expenseId: string): boolean {
+    const room = this.rooms.get(roomId)
+    if (!room) return false
+    const idx = room.expenses.findIndex((e) => e.id === expenseId)
+    if (idx === -1) return false
+    room.expenses.splice(idx, 1)
+    room.updatedAt = Date.now()
+    return true
+  }
+
+  // 用户对某费用举手/取消举手（toggle）
+  toggleExpenseParticipant(
+    roomId: string,
+    expenseId: string,
+    userId: string,
+  ): Expense | undefined {
+    const room = this.rooms.get(roomId)
+    if (!room) return undefined
+    const exp = room.expenses.find((e) => e.id === expenseId)
+    if (!exp) return undefined
+    const idx = exp.participantIds.indexOf(userId)
+    if (idx === -1) {
+      exp.participantIds.push(userId)
+    } else {
+      exp.participantIds.splice(idx, 1)
+    }
+    room.updatedAt = Date.now()
+    return exp
   }
 }
 
