@@ -1,101 +1,119 @@
-import Image from "next/image";
+'use client'
 
-export default function Home() {
+import { useEffect, useState, type FormEvent } from 'react'
+import { useRouter } from 'next/navigation'
+import {
+  generateRoomId,
+  getOrCreateUserId,
+  getRememberedName,
+  rememberName,
+} from '@/lib/identity'
+
+export default function HomePage() {
+  const router = useRouter()
+  const [name, setName] = useState('')
+  const [roomId, setRoomId] = useState('')
+  const [mode, setMode] = useState<'create' | 'join'>('create')
+
+  useEffect(() => {
+    // 触发 userId 生成（localStorage 持久化身份）
+    getOrCreateUserId()
+    setName(getRememberedName())
+  }, [])
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    const trimmedName = name.trim()
+    if (!trimmedName) return
+    rememberName(trimmedName)
+    const target =
+      mode === 'create' ? generateRoomId() : roomId.trim().toLowerCase()
+    if (!target) return
+    router.push(`/r/${target}?name=${encodeURIComponent(trimmedName)}`)
+  }
+
   return (
-    <div className="grid grid-rows-[20px_1fr_20px] items-center justify-items-center min-h-screen p-8 pb-20 gap-16 sm:p-20 font-[family-name:var(--font-geist-sans)]">
-      <main className="flex flex-col gap-8 row-start-2 items-center sm:items-start">
-        <Image
-          className="dark:invert"
-          src="https://nextjs.org/icons/next.svg"
-          alt="Next.js logo"
-          width={180}
-          height={38}
-          priority
-        />
-        <ol className="list-inside list-decimal text-sm text-center sm:text-left font-[family-name:var(--font-geist-mono)]">
-          <li className="mb-2">
-            Get started by editing{" "}
-            <code className="bg-black/[.05] dark:bg-white/[.06] px-1 py-0.5 rounded font-semibold">
-              app/page.tsx
-            </code>
-            .
-          </li>
-          <li>Save and see your changes instantly.</li>
-        </ol>
+    <main className="min-h-screen flex items-center justify-center bg-zinc-50 p-4">
+      <div className="w-full max-w-md bg-white rounded-2xl shadow-xl p-8 space-y-6">
+        <header className="text-center space-y-1.5">
+          <h1 className="text-3xl font-bold tracking-tight text-zinc-900">
+            aa-pay
+          </h1>
+          <p className="text-sm text-zinc-500">实时协作的费用分摊小工具</p>
+        </header>
 
-        <div className="flex gap-4 items-center flex-col sm:flex-row">
-          <a
-            className="rounded-full border border-solid border-transparent transition-colors flex items-center justify-center bg-foreground text-background gap-2 hover:bg-[#383838] dark:hover:bg-[#ccc] text-sm sm:text-base h-10 sm:h-12 px-4 sm:px-5"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
+        <div className="grid grid-cols-2 gap-1 p-1 bg-zinc-100 rounded-lg">
+          <button
+            type="button"
+            onClick={() => setMode('create')}
+            className={`py-2 rounded-md text-sm font-medium transition ${
+              mode === 'create'
+                ? 'bg-white shadow text-zinc-900'
+                : 'text-zinc-500 hover:text-zinc-700'
+            }`}
           >
-            <Image
-              className="dark:invert"
-              src="https://nextjs.org/icons/vercel.svg"
-              alt="Vercel logomark"
-              width={20}
-              height={20}
-            />
-            Deploy now
-          </a>
-          <a
-            className="rounded-full border border-solid border-black/[.08] dark:border-white/[.145] transition-colors flex items-center justify-center hover:bg-[#f2f2f2] dark:hover:bg-[#1a1a1a] hover:border-transparent text-sm sm:text-base h-10 sm:h-12 px-4 sm:px-5 sm:min-w-44"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
+            创建房间
+          </button>
+          <button
+            type="button"
+            onClick={() => setMode('join')}
+            className={`py-2 rounded-md text-sm font-medium transition ${
+              mode === 'join'
+                ? 'bg-white shadow text-zinc-900'
+                : 'text-zinc-500 hover:text-zinc-700'
+            }`}
           >
-            Read our docs
-          </a>
+            加入房间
+          </button>
         </div>
-      </main>
-      <footer className="row-start-3 flex gap-6 flex-wrap items-center justify-center">
-        <a
-          className="flex items-center gap-2 hover:underline hover:underline-offset-4"
-          href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Image
-            aria-hidden
-            src="https://nextjs.org/icons/file.svg"
-            alt="File icon"
-            width={16}
-            height={16}
-          />
-          Learn
-        </a>
-        <a
-          className="flex items-center gap-2 hover:underline hover:underline-offset-4"
-          href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Image
-            aria-hidden
-            src="https://nextjs.org/icons/window.svg"
-            alt="Window icon"
-            width={16}
-            height={16}
-          />
-          Examples
-        </a>
-        <a
-          className="flex items-center gap-2 hover:underline hover:underline-offset-4"
-          href="https://nextjs.org?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Image
-            aria-hidden
-            src="https://nextjs.org/icons/globe.svg"
-            alt="Globe icon"
-            width={16}
-            height={16}
-          />
-          Go to nextjs.org →
-        </a>
-      </footer>
-    </div>
-  );
+
+        <form onSubmit={submit} className="space-y-4">
+          <div className="space-y-1.5">
+            <label className="text-sm font-medium text-zinc-700">
+              你的名字
+            </label>
+            <input
+              type="text"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="比如 小马"
+              maxLength={30}
+              className="w-full h-10 px-3 rounded-lg border border-zinc-200 focus:border-zinc-900 focus:outline-none transition"
+              required
+            />
+          </div>
+
+          {mode === 'join' && (
+            <div className="space-y-1.5">
+              <label className="text-sm font-medium text-zinc-700">
+                房间号
+              </label>
+              <input
+                type="text"
+                value={roomId}
+                onChange={(e) => setRoomId(e.target.value)}
+                placeholder="6 位字符，如 a1b2c3"
+                maxLength={20}
+                className="w-full h-10 px-3 rounded-lg border border-zinc-200 focus:border-zinc-900 focus:outline-none transition font-mono"
+                required
+              />
+            </div>
+          )}
+
+          <button
+            type="submit"
+            className="w-full h-10 rounded-lg bg-zinc-900 text-white text-sm font-medium hover:bg-zinc-800 transition"
+          >
+            {mode === 'create' ? '创建并进入' : '进入房间'}
+          </button>
+        </form>
+
+        <p className="text-xs text-zinc-400 text-center">
+          {mode === 'create'
+            ? '创建后会得到一个房间号，分享给朋友即可'
+            : '请向房间创建者要房间号'}
+        </p>
+      </div>
+    </main>
+  )
 }
