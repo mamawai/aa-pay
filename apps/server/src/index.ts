@@ -2,6 +2,8 @@ import 'dotenv/config'
 import { createServer } from 'node:http'
 import { Server } from 'socket.io'
 import type { ClientToServerEvents, ServerToClientEvents } from '@aa-pay/shared'
+import { registerRoomHandlers } from './handlers/room'
+import { registerConnectionHandlers } from './handlers/connection'
 
 const PORT = Number(process.env.PORT ?? 4000)
 const CORS_ORIGIN =
@@ -26,9 +28,8 @@ const io = new Server<ClientToServerEvents, ServerToClientEvents>(httpServer, {
 
 io.on('connection', (socket) => {
   console.log(`[ws] connected: ${socket.id}`)
-  socket.on('disconnect', (reason) => {
-    console.log(`[ws] disconnected: ${socket.id} (${reason})`)
-  })
+  registerRoomHandlers(io, socket)
+  registerConnectionHandlers(io, socket)
 })
 
 httpServer.listen(PORT, () => {
