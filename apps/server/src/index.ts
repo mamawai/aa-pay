@@ -5,6 +5,9 @@ import type { ClientToServerEvents, ServerToClientEvents } from '@aa-pay/shared'
 import { registerRoomHandlers } from './handlers/room'
 import { registerExpenseHandlers } from './handlers/expense'
 import { registerConnectionHandlers } from './handlers/connection'
+import { roomStore } from './store/roomStore'
+import { flushPendingWrites, loadAllRoomsFromDisk } from './store/persistence'
+import { startCleanupTimer, stopCleanupTimer } from './store/cleanup'
 
 const PORT = Number(process.env.PORT ?? 4000)
 const CORS_ORIGIN =
@@ -34,14 +37,30 @@ io.on('connection', (socket) => {
   registerConnectionHandlers(io, socket)
 })
 
-httpServer.listen(PORT, () => {
-  console.log(`[server] listening on http://localhost:${PORT}`)
-  console.log(`[server] CORS origins: ${CORS_ORIGIN.join(', ')}`)
+async function bootstrap(): Promise<void> {
+  // 启动时一次性从磁盘加载所有房间到内存
+  const persistedRooms = await loadAllRoomsFromDisk()
+  for (const r of persistedRooms) roomStore.loadRoom(r)
+  console.log(`[server] restored ${persistedRooms.length} room(s) from disk`)
+
+  startCleanupTimer()
+
+  httpServer.listen(PORT, () => {
+    console.log(`[server] listening on http://localhost:${PORT}`)
+    console.log(`[server] CORS origins: ${CORS_ORIGIN.join(', ')}`)
+  })
+}
+
+void bootstrap().catch((e) => {
+  console.error('[server] bootstrap failed:', e)
+  process.exit(1)
 })
 
-// 优雅关闭：收到信号时停止接受新连接，已建立的连接保留到客户端断开
-const shutdown = (signal: string) => {
+// 优雅关闭：先停定时器，再 flush 落盘，再关 io/http
+const shutdown = async (signal: string): Promise<void> => {
   console.log(`[server] received ${signal}, shutting down...`)
+  stopCleanupTimer()
+  await flushPendingWrites(roomStore.allRooms())
   io.close(() => {
     httpServer.close(() => {
       console.log('[server] closed')
@@ -49,5 +68,5 @@ const shutdown = (signal: string) => {
     })
   })
 }
-process.on('SIGINT', () => shutdown('SIGINT'))
-process.on('SIGTERM', () => shutdown('SIGTERM'))
+process.on('SIGINT', () => void shutdown('SIGINT'))
+process.on('SIGTERM', () => void shutdown('SIGTERM'))

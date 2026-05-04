@@ -1,9 +1,16 @@
 import type { Expense, Room, User } from '@aa-pay/shared'
 import { nanoid } from 'nanoid'
+import { persistRoomDebounced } from './persistence'
 
 // 房间内存表：服务端是数据真相源，所有变更先改这里再广播
+// 任何写操作完成后通过 notifyChange 触发 1s debounce 落盘（M6）
 class RoomStore {
   private rooms = new Map<string, Room>()
+
+  private notifyChange(roomId: string): void {
+    const room = this.rooms.get(roomId)
+    if (room) persistRoomDebounced(room)
+  }
 
   // 拿房间，不存在就创建（简化分享体验：拿到 roomId 即可加入）
   ensureRoom(roomId: string, name?: string): Room {
@@ -19,6 +26,7 @@ class RoomStore {
         updatedAt: now,
       }
       this.rooms.set(roomId, room)
+      this.notifyChange(roomId)
     }
     return room
   }
@@ -31,19 +39,17 @@ class RoomStore {
     return this.rooms.has(roomId)
   }
 
-  // 用于 M6 持久化遍历
   allRooms(): Room[] {
     return Array.from(this.rooms.values())
   }
 
-  // 用于 M6 闲置卸载
+  // 闲置卸载（M6）：仅清内存，磁盘文件保留
   removeRoom(roomId: string): void {
     this.rooms.delete(roomId)
   }
 
-  // 用于 M6 启动恢复时把磁盘房间灌入内存
+  // 启动恢复用：从磁盘灌入内存。不触发 notifyChange，否则会循环回写
   loadRoom(room: Room): void {
-    // 重启后所有人默认 offline，等连进来再标 online
     room.users.forEach((u) => (u.online = false))
     this.rooms.set(room.id, room)
   }
@@ -53,6 +59,7 @@ class RoomStore {
     if (!room) return undefined
     room.name = name
     room.updatedAt = Date.now()
+    this.notifyChange(roomId)
     return room
   }
 
@@ -68,6 +75,7 @@ class RoomStore {
       existing.name = user.name
       existing.online = true
       room.updatedAt = Date.now()
+      this.notifyChange(roomId)
       return { user: existing, isNew: false }
     }
     const newUser: User = {
@@ -78,6 +86,7 @@ class RoomStore {
     }
     room.users.push(newUser)
     room.updatedAt = Date.now()
+    this.notifyChange(roomId)
     return { user: newUser, isNew: true }
   }
 
@@ -93,6 +102,7 @@ class RoomStore {
     if (patch.name !== undefined) user.name = patch.name
     if (patch.online !== undefined) user.online = patch.online
     room.updatedAt = Date.now()
+    this.notifyChange(roomId)
     return user
   }
 
@@ -118,6 +128,7 @@ class RoomStore {
     }
     room.expenses.push(newExp)
     room.updatedAt = Date.now()
+    this.notifyChange(roomId)
     return newExp
   }
 
@@ -137,6 +148,7 @@ class RoomStore {
       exp.participantIds = [...patch.participantIds]
     }
     room.updatedAt = Date.now()
+    this.notifyChange(roomId)
     return exp
   }
 
@@ -147,10 +159,10 @@ class RoomStore {
     if (idx === -1) return false
     room.expenses.splice(idx, 1)
     room.updatedAt = Date.now()
+    this.notifyChange(roomId)
     return true
   }
 
-  // 用户对某费用举手/取消举手（toggle）
   toggleExpenseParticipant(
     roomId: string,
     expenseId: string,
@@ -167,6 +179,7 @@ class RoomStore {
       exp.participantIds.splice(idx, 1)
     }
     room.updatedAt = Date.now()
+    this.notifyChange(roomId)
     return exp
   }
 }
