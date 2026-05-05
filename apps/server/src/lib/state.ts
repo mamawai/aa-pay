@@ -7,6 +7,7 @@ export function computeRoomState(room: Room): RoomState {
   return {
     id: room.id,
     name: room.name,
+    ownerId: room.ownerId,
     users: room.users,
     expenses: room.expenses,
     settlement: settle(room.users, room.expenses),

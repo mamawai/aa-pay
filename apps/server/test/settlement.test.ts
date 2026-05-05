@@ -13,6 +13,8 @@ const e = (
   title: id,
   amountCents,
   payerId,
+  // creatorId 在结算算法里不参与运算；测试里固定填 payerId 满足类型
+  creatorId: payerId,
   participantIds,
   createdAt: 0,
 })

@@ -39,6 +39,15 @@ class SessionStore {
     }
     return false
   }
+
+  // 找某用户在某房间的全部 socketId（房主踢人时用来主动断开被踢者的连接）
+  socketIdsOf(roomId: string, userId: string): string[] {
+    const out: string[] = []
+    for (const [sid, s] of this.sessions) {
+      if (s.roomId === roomId && s.userId === userId) out.push(sid)
+    }
+    return out
+  }
 }
 
 export const sessionStore = new SessionStore()

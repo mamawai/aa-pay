@@ -56,12 +56,21 @@ function RoomView({
   userId: string
   userName: string
 }) {
-  const { state, status, error, socket } = useRoom(roomId, userId, userName)
+  const { state, status, error, kicked, socket } = useRoom(roomId, userId, userName)
   const [creating, setCreating] = useState(false)
+  const router = useRouter()
+
+  // 被房主踢出时回首页（alert 让用户感知，避免一闪而过）
+  useEffect(() => {
+    if (!kicked) return
+    window.alert('你已被房主移出房间')
+    router.replace('/')
+  }, [kicked, router])
 
   // me 来自服务端权威状态（包含最新 name），fallback 到 URL 上的 name
   const me = state?.users.find((u) => u.id === userId)
   const displayName = me?.name ?? userName
+  const isOwner = state?.ownerId === userId
 
   const renameRoom = (name: string) => socket.emit('room:rename', { name })
   const renameUser = (name: string) => {
@@ -73,11 +82,29 @@ function RoomView({
     if (!window.confirm('删除这条费用？')) return
     socket.emit('expense:delete', { id })
   }
+  const removeUser = (targetId: string) => {
+    const target = state?.users.find((u) => u.id === targetId)
+    const relatedCount =
+      state?.expenses.filter(
+        (e) =>
+          e.payerId === targetId ||
+          e.creatorId === targetId ||
+          e.participantIds.includes(targetId),
+      ).length ?? 0
+    const msg =
+      `移除 ${target?.name ?? targetId.slice(0, 4)}？\n` +
+      (relatedCount > 0
+        ? `将同步清理其相关的 ${relatedCount} 条费用（作为付款人或创建者的整条删除，参与者中移除）。`
+        : '该成员暂无关联费用。')
+    if (!window.confirm(msg)) return
+    socket.emit('user:remove', { userId: targetId })
+  }
   const createExpense = (data: {
     title: string
     amountCents: number
     payerId: string
     participantIds: string[]
+    imageUrl?: string
   }): Promise<{ ok: boolean; error?: string }> =>
     new Promise((resolve) => {
       socket.emit('expense:create', data, (res) => {
@@ -85,6 +112,8 @@ function RoomView({
         else resolve({ ok: false, error: res.error })
       })
     })
+  const updateImage = (id: string, imageUrl: string) =>
+    socket.emit('expense:update', { id, imageUrl })
 
   return (
     <main className="min-h-screen bg-zinc-50">
@@ -106,13 +135,20 @@ function RoomView({
 
         {state && (
           <>
-            <UserList users={state.users} currentUserId={userId} />
+            <UserList
+              users={state.users}
+              currentUserId={userId}
+              ownerId={state.ownerId}
+              canRemove={isOwner}
+              onRemove={removeUser}
+            />
             <ExpenseList
               expenses={state.expenses}
               users={state.users}
               currentUserId={userId}
               onToggleJoin={toggleJoin}
               onDelete={deleteExpense}
+              onUpdateImage={updateImage}
             />
             <SettlementList settlement={state.settlement} users={state.users} />
           </>

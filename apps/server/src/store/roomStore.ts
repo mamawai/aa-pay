@@ -1,6 +1,6 @@
 import type { Expense, Room, User } from '@aa-pay/shared'
 import { nanoid } from 'nanoid'
-import { persistRoomDebounced } from './persistence'
+import { loadRoomFromDisk, persistRoomDebounced } from './persistence'
 
 // 房间内存表：服务端是数据真相源，所有变更先改这里再广播
 // 任何写操作完成后通过 notifyChange 触发 1s debounce 落盘（M6）
@@ -13,21 +13,31 @@ class RoomStore {
   }
 
   // 拿房间，不存在就创建（简化分享体验：拿到 roomId 即可加入）
+  // 内存 miss 时先尝试从磁盘恢复（闲置卸载后重进场景），避免覆盖历史数据
   ensureRoom(roomId: string, name?: string): Room {
     let room = this.rooms.get(roomId)
-    if (!room) {
-      const now = Date.now()
-      room = {
-        id: roomId,
-        name: name ?? `房间 ${roomId.slice(0, 4)}`,
-        users: [],
-        expenses: [],
-        createdAt: now,
-        updatedAt: now,
-      }
-      this.rooms.set(roomId, room)
-      this.notifyChange(roomId)
+    if (room) return room
+
+    const restored = loadRoomFromDisk(roomId)
+    if (restored) {
+      restored.users.forEach((u) => (u.online = false))
+      this.rooms.set(roomId, restored)
+      return restored
     }
+
+    const now = Date.now()
+    room = {
+      id: roomId,
+      name: name ?? `房间 ${roomId.slice(0, 4)}`,
+      // 首个 upsertUser 加入时回填；空串表示尚无房主
+      ownerId: '',
+      users: [],
+      expenses: [],
+      createdAt: now,
+      updatedAt: now,
+    }
+    this.rooms.set(roomId, room)
+    this.notifyChange(roomId)
     return room
   }
 
@@ -64,6 +74,7 @@ class RoomStore {
   }
 
   // 加入用户：同 userId 视为重连（更新 online 与 name），否则新建
+  // 副作用：房间无房主时把首个新用户设为房主（覆盖 ensureRoom 留下的空串）
   upsertUser(
     roomId: string,
     user: { id: string; name: string },
@@ -85,6 +96,7 @@ class RoomStore {
       joinedAt: Date.now(),
     }
     room.users.push(newUser)
+    if (!room.ownerId) room.ownerId = newUser.id
     room.updatedAt = Date.now()
     this.notifyChange(roomId)
     return { user: newUser, isNew: true }
@@ -106,6 +118,45 @@ class RoomStore {
     return user
   }
 
+  // 房主级联踢人：用户从 users 移除；该用户作为 payer 的 expense 整条删除（数据完整性）；
+  // 其他 expense 的 participantIds 中的该 userId 也清掉。返回被删的 expenseIds 用于广播
+  removeUserCascade(
+    roomId: string,
+    userId: string,
+  ): {
+    deletedExpenseIds: string[]
+    deletedImageUrls: string[]
+    updatedExpenses: Expense[]
+  } | undefined {
+    const room = this.rooms.get(roomId)
+    if (!room) return undefined
+    const idx = room.users.findIndex((u) => u.id === userId)
+    if (idx === -1) return undefined
+
+    const deletedExpenseIds: string[] = []
+    const deletedImageUrls: string[] = []
+    const updatedExpenses: Expense[] = []
+    // 倒序遍历方便就地 splice
+    // 被踢者作为 payer 或 creator 的整条删除（否则 creator 被踢后费用会锁死无人可编辑/删除）
+    for (let i = room.expenses.length - 1; i >= 0; i--) {
+      const exp = room.expenses[i]!
+      if (exp.payerId === userId || exp.creatorId === userId) {
+        deletedExpenseIds.push(exp.id)
+        if (exp.imageUrl) deletedImageUrls.push(exp.imageUrl)
+        room.expenses.splice(i, 1)
+        continue
+      }
+      const before = exp.participantIds.length
+      exp.participantIds = exp.participantIds.filter((pid) => pid !== userId)
+      if (exp.participantIds.length !== before) updatedExpenses.push(exp)
+    }
+
+    room.users.splice(idx, 1)
+    room.updatedAt = Date.now()
+    this.notifyChange(roomId)
+    return { deletedExpenseIds, deletedImageUrls, updatedExpenses }
+  }
+
   // 添加费用项；id 由服务端生成（8 位 nanoid，房间内重复概率极低）
   addExpense(
     roomId: string,
@@ -113,7 +164,9 @@ class RoomStore {
       title: string
       amountCents: number
       payerId: string
+      creatorId: string
       participantIds: string[]
+      imageUrl?: string
     },
   ): Expense | undefined {
     const room = this.rooms.get(roomId)
@@ -123,9 +176,11 @@ class RoomStore {
       title: expense.title,
       amountCents: expense.amountCents,
       payerId: expense.payerId,
+      creatorId: expense.creatorId,
       participantIds: [...expense.participantIds],
       createdAt: Date.now(),
     }
+    if (expense.imageUrl) newExp.imageUrl = expense.imageUrl
     room.expenses.push(newExp)
     room.updatedAt = Date.now()
     this.notifyChange(roomId)
@@ -135,7 +190,7 @@ class RoomStore {
   updateExpense(
     roomId: string,
     expenseId: string,
-    patch: Partial<Pick<Expense, 'title' | 'amountCents' | 'payerId' | 'participantIds'>>,
+    patch: Partial<Pick<Expense, 'title' | 'amountCents' | 'imageUrl'>>,
   ): Expense | undefined {
     const room = this.rooms.get(roomId)
     if (!room) return undefined
@@ -143,9 +198,10 @@ class RoomStore {
     if (!exp) return undefined
     if (patch.title !== undefined) exp.title = patch.title
     if (patch.amountCents !== undefined) exp.amountCents = patch.amountCents
-    if (patch.payerId !== undefined) exp.payerId = patch.payerId
-    if (patch.participantIds !== undefined) {
-      exp.participantIds = [...patch.participantIds]
+    // imageUrl 传空串表示移除；传非空表示替换；undefined 表示不改
+    if (patch.imageUrl !== undefined) {
+      if (patch.imageUrl === '') delete exp.imageUrl
+      else exp.imageUrl = patch.imageUrl
     }
     room.updatedAt = Date.now()
     this.notifyChange(roomId)

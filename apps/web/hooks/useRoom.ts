@@ -8,6 +8,8 @@ export interface UseRoomResult {
   state: RoomState | null
   status: ConnectionStatus
   error: string | null
+  // 当前用户被房主踢出，前端需跳回首页
+  kicked: boolean
   socket: AppSocket
 }
 
@@ -16,10 +18,13 @@ export function useRoom(roomId: string, userId: string, userName: string): UseRo
   const [state, setState] = useState<RoomState | null>(null)
   const [status, setStatus] = useState<ConnectionStatus>('connecting')
   const [error, setError] = useState<string | null>(null)
+  const [kicked, setKicked] = useState(false)
   const socketRef = useRef<AppSocket>(getSocket())
 
   useEffect(() => {
     const socket = socketRef.current
+    // roomId 变化时立刻清掉旧 state，避免在新 join ack 返回前 UI 残留旧房数据
+    setState(null)
 
     const join = () => {
       socket.emit('room:join', { roomId, userId, userName }, (res) => {
@@ -55,6 +60,16 @@ export function useRoom(roomId: string, userId: string, userName: string): UseRo
           : [...prev.users, user]
         return { ...prev, users }
       })
+    const onUserRemoved = ({ userId: removedId }: { userId: string }) => {
+      // 被踢的是自己 → 设置 kicked，外层页面负责跳转；否则只从列表清掉
+      if (removedId === userId) {
+        setKicked(true)
+        return
+      }
+      setState((prev) =>
+        prev ? { ...prev, users: prev.users.filter((u) => u.id !== removedId) } : prev,
+      )
+    }
     const onExpenseChanged = (exp: Expense) =>
       setState((prev) => {
         if (!prev) return prev
@@ -78,6 +93,7 @@ export function useRoom(roomId: string, userId: string, userName: string): UseRo
     socket.on('room:state', onRoomState)
     socket.on('room:meta-changed', onRoomMeta)
     socket.on('user:changed', onUserChanged)
+    socket.on('user:removed', onUserRemoved)
     socket.on('expense:changed', onExpenseChanged)
     socket.on('expense:deleted', onExpenseDeleted)
     socket.on('settlement:update', onSettlementUpdate)
@@ -98,6 +114,7 @@ export function useRoom(roomId: string, userId: string, userName: string): UseRo
       socket.off('room:state', onRoomState)
       socket.off('room:meta-changed', onRoomMeta)
       socket.off('user:changed', onUserChanged)
+      socket.off('user:removed', onUserRemoved)
       socket.off('expense:changed', onExpenseChanged)
       socket.off('expense:deleted', onExpenseDeleted)
       socket.off('settlement:update', onSettlementUpdate)
@@ -106,5 +123,5 @@ export function useRoom(roomId: string, userId: string, userName: string): UseRo
     }
   }, [roomId, userId, userName])
 
-  return { state, status, error, socket: socketRef.current }
+  return { state, status, error, kicked, socket: socketRef.current }
 }

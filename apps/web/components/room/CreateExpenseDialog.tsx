@@ -1,7 +1,8 @@
 'use client'
 
-import { useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import type { User } from '@aa-pay/shared'
+import { absoluteImageUrl, deleteOrphanImage, uploadImage } from '@/lib/upload'
 
 interface Props {
   users: User[]
@@ -11,6 +12,7 @@ interface Props {
     amountCents: number
     payerId: string
     participantIds: string[]
+    imageUrl?: string
   }) => Promise<{ ok: boolean; error?: string }>
   onClose: () => void
 }
@@ -25,16 +27,68 @@ export function CreateExpenseDialog({
   // UI 用元为单位输入；提交时 ×100 转成分
   const [amountStr, setAmountStr] = useState('')
   const [payerId, setPayerId] = useState(currentUserId)
-  const [participantIds, setParticipantIds] = useState<string[]>(
-    users.map((u) => u.id),
-  )
+  // 创建者不自动参与；谁要分摊谁自己举手（需求4）
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
 
-  const toggleParticipant = (id: string) => {
-    setParticipantIds((prev) =>
-      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
-    )
+  // 图片：先本地预览，提交时随表单走；失败可重选
+  const [imageUrl, setImageUrl] = useState<string>('') // 服务端返回的相对 url
+  const [localPreview, setLocalPreview] = useState<string>('')
+  const [uploading, setUploading] = useState(false)
+  const fileInputRef = useRef<HTMLInputElement>(null)
+  // 已成功提交（关闭时不再清孤儿图）；用 ref 避免 setState 异步导致 unmount 判断不准
+  const committedRef = useRef(false)
+  // 当前已上传但未提交的 url；同一引用便于 unmount 时取最新值
+  const pendingImageRef = useRef<string>('')
+
+  // Dialog 关闭时若还存在已上传未引用的图，通知服务端回收
+  useEffect(() => {
+    return () => {
+      if (committedRef.current) return
+      if (pendingImageRef.current) deleteOrphanImage(pendingImageRef.current)
+    }
+  }, [])
+
+  const handlePickFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    e.target.value = '' // 允许相同文件再次选中
+    if (!file) return
+    setError(null)
+    // 换图前先回收上一张孤儿
+    if (pendingImageRef.current) {
+      deleteOrphanImage(pendingImageRef.current)
+      pendingImageRef.current = ''
+    }
+    setUploading(true)
+    const preview = URL.createObjectURL(file)
+    setLocalPreview((prev) => {
+      if (prev) URL.revokeObjectURL(prev)
+      return preview
+    })
+    const res = await uploadImage(file)
+    setUploading(false)
+    if (!res.ok) {
+      setError(res.error ?? '图片上传失败')
+      setLocalPreview((prev) => {
+        if (prev) URL.revokeObjectURL(prev)
+        return ''
+      })
+      return
+    }
+    pendingImageRef.current = res.url ?? ''
+    setImageUrl(res.url ?? '')
+  }
+
+  const clearImage = () => {
+    if (pendingImageRef.current) {
+      deleteOrphanImage(pendingImageRef.current)
+      pendingImageRef.current = ''
+    }
+    setImageUrl('')
+    setLocalPreview((prev) => {
+      if (prev) URL.revokeObjectURL(prev)
+      return ''
+    })
   }
 
   const submit = async (e: FormEvent) => {
@@ -50,15 +104,15 @@ export function CreateExpenseDialog({
     }
     const amountCents = Math.round(amountYuan * 100)
     if (amountCents <= 0) return setError('金额过小')
-
-    if (participantIds.length === 0) return setError('至少选 1 个参与者')
+    if (uploading) return setError('图片上传中，请稍候')
 
     setSubmitting(true)
     const res = await onSubmit({
       title: trimmedTitle,
       amountCents,
       payerId,
-      participantIds,
+      participantIds: [],
+      imageUrl: imageUrl || undefined,
     })
     setSubmitting(false)
 
@@ -66,10 +120,13 @@ export function CreateExpenseDialog({
       setError(res.error ?? '创建失败')
       return
     }
+    // 提交成功后图已被 expense 引用，unmount 不再回收
+    committedRef.current = true
     onClose()
   }
 
-  const allSelected = participantIds.length === users.length
+  // 展示用图：本地预览优先，上传成功后切服务端 URL
+  const displayImage = localPreview || absoluteImageUrl(imageUrl) || ''
 
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/40">
@@ -133,47 +190,48 @@ export function CreateExpenseDialog({
           </div>
 
           <div className="space-y-1.5">
-            <div className="flex items-center justify-between">
-              <label className="text-sm font-medium text-zinc-700">
-                参与分摊
-              </label>
+            <label className="text-sm font-medium text-zinc-700">
+              凭证图片 <span className="text-zinc-400 font-normal">（可选，≤10MB）</span>
+            </label>
+            {displayImage ? (
+              <div className="relative rounded-lg border border-zinc-200 overflow-hidden bg-zinc-50">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={displayImage} alt="凭证" className="w-full max-h-60 object-contain" />
+                {uploading && (
+                  <div className="absolute inset-0 flex items-center justify-center bg-black/40 text-white text-sm">
+                    上传中...
+                  </div>
+                )}
+                <button
+                  type="button"
+                  onClick={clearImage}
+                  className="absolute top-2 right-2 h-7 w-7 rounded-full bg-black/60 text-white text-sm hover:bg-black/80 transition"
+                  aria-label="移除图片"
+                >
+                  ✕
+                </button>
+              </div>
+            ) : (
               <button
                 type="button"
-                onClick={() =>
-                  setParticipantIds(allSelected ? [] : users.map((u) => u.id))
-                }
-                className="text-xs text-zinc-500 hover:text-zinc-900"
+                onClick={() => fileInputRef.current?.click()}
+                className="w-full h-20 rounded-lg border border-dashed border-zinc-300 text-sm text-zinc-500 hover:border-zinc-400 hover:bg-zinc-50 transition"
               >
-                {allSelected ? '清空' : '全选'}
+                点击选择图片
               </button>
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              {users.map((u) => {
-                const checked = participantIds.includes(u.id)
-                return (
-                  <label
-                    key={u.id}
-                    className={`flex items-center gap-2 px-3 py-2 rounded-lg border cursor-pointer text-sm transition ${
-                      checked
-                        ? 'border-zinc-900 bg-zinc-50'
-                        : 'border-zinc-200 hover:border-zinc-300'
-                    }`}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={checked}
-                      onChange={() => toggleParticipant(u.id)}
-                      className="accent-zinc-900"
-                    />
-                    <span className="truncate">
-                      {u.name}
-                      {u.id === currentUserId ? ' (你)' : ''}
-                    </span>
-                  </label>
-                )
-              })}
-            </div>
+            )}
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/jpeg,image/png,image/webp,image/gif"
+              onChange={handlePickFile}
+              className="hidden"
+            />
           </div>
+
+          <p className="text-xs text-zinc-400">
+            创建后默认无人参与分摊；谁要分摊点"✋ 我也参与"自行举手。
+          </p>
 
           {error && (
             <div className="rounded-lg bg-red-50 border border-red-200 p-2.5 text-sm text-red-700">
@@ -191,7 +249,7 @@ export function CreateExpenseDialog({
             </button>
             <button
               type="submit"
-              disabled={submitting}
+              disabled={submitting || uploading}
               className="flex-1 h-10 rounded-lg bg-zinc-900 text-white text-sm font-medium hover:bg-zinc-800 transition disabled:opacity-50"
             >
               {submitting ? '提交中...' : '保存'}

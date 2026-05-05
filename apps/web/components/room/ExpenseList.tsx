@@ -1,4 +1,8 @@
+'use client'
+
+import { useRef, useState } from 'react'
 import type { Expense, User } from '@aa-pay/shared'
+import { absoluteImageUrl, uploadImage } from '@/lib/upload'
 
 interface Props {
   expenses: Expense[]
@@ -6,6 +10,8 @@ interface Props {
   currentUserId: string
   onToggleJoin: (id: string) => void
   onDelete: (id: string) => void
+  // 创建者换/移除图片；imageUrl 传新 url；空串 = 移除
+  onUpdateImage: (id: string, imageUrl: string) => void
 }
 
 const yuan = (cents: number) => `¥${(cents / 100).toFixed(2)}`
@@ -16,8 +22,11 @@ export function ExpenseList({
   currentUserId,
   onToggleJoin,
   onDelete,
+  onUpdateImage,
 }: Props) {
   const userMap = new Map(users.map((u) => [u.id, u]))
+  // 点击缩略图 → 大图预览；null 表示关闭
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null)
 
   return (
     <section className="space-y-2.5">
@@ -34,6 +43,9 @@ export function ExpenseList({
           {expenses.map((e) => {
             const payer = userMap.get(e.payerId)
             const meIn = e.participantIds.includes(currentUserId)
+            // 仅创建者可删 / 改图；旧数据迁移后 creatorId 兜底为 payerId
+            const canEdit = e.creatorId === currentUserId
+            const imgAbs = absoluteImageUrl(e.imageUrl)
             return (
               <li
                 key={e.id}
@@ -53,6 +65,21 @@ export function ExpenseList({
                   <span className="mx-1 text-zinc-300">·</span>
                   <span>{e.participantIds.length} 人分摊</span>
                 </div>
+                {imgAbs && (
+                  <button
+                    type="button"
+                    onClick={() => setPreviewUrl(imgAbs)}
+                    className="block w-full rounded-lg overflow-hidden bg-zinc-50 border border-zinc-100 hover:opacity-90 transition"
+                    aria-label="查看大图"
+                  >
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={imgAbs}
+                      alt="凭证"
+                      className="w-full max-h-48 object-contain"
+                    />
+                  </button>
+                )}
                 <div className="flex flex-wrap gap-1">
                   {e.participantIds.map((pid) => (
                     <span
@@ -79,19 +106,104 @@ export function ExpenseList({
                   >
                     {meIn ? '取消参与' : '✋ 我也参与'}
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => onDelete(e.id)}
-                    className="h-8 px-3 rounded-md text-xs font-medium text-red-600 hover:bg-red-50 transition"
-                  >
-                    删除
-                  </button>
+                  {canEdit && (
+                    <ImageEditButton
+                      hasImage={!!imgAbs}
+                      onChange={(url) => onUpdateImage(e.id, url)}
+                    />
+                  )}
+                  {canEdit && (
+                    <button
+                      type="button"
+                      onClick={() => onDelete(e.id)}
+                      className="h-8 px-3 rounded-md text-xs font-medium text-red-600 hover:bg-red-50 transition"
+                    >
+                      删除
+                    </button>
+                  )}
                 </div>
               </li>
             )
           })}
         </ul>
       )}
+
+      {previewUrl && (
+        <div
+          onClick={() => setPreviewUrl(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 cursor-zoom-out"
+          role="dialog"
+        >
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src={previewUrl}
+            alt="凭证大图"
+            className="max-w-full max-h-full object-contain"
+          />
+        </div>
+      )}
     </section>
+  )
+}
+
+// 创建者换图/移图小按钮：无图 → 上传；有图 → 移除 & 另选
+function ImageEditButton({
+  hasImage,
+  onChange,
+}: {
+  hasImage: boolean
+  onChange: (url: string) => void
+}) {
+  const inputRef = useRef<HTMLInputElement>(null)
+  const [busy, setBusy] = useState(false)
+
+  const pickAndUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file) return
+    setBusy(true)
+    const res = await uploadImage(file)
+    setBusy(false)
+    if (!res.ok) {
+      window.alert(res.error ?? '上传失败')
+      return
+    }
+    onChange(res.url ?? '')
+  }
+
+  const removeImage = () => {
+    if (!window.confirm('移除这张凭证图？')) return
+    onChange('')
+  }
+
+  return (
+    <>
+      <button
+        type="button"
+        disabled={busy}
+        onClick={() => inputRef.current?.click()}
+        className="h-8 px-3 rounded-md text-xs font-medium text-zinc-600 hover:bg-zinc-100 transition disabled:opacity-50"
+        title={hasImage ? '换图' : '加图'}
+      >
+        {busy ? '上传中' : hasImage ? '换图' : '加图'}
+      </button>
+      {hasImage && (
+        <button
+          type="button"
+          onClick={removeImage}
+          className="h-8 px-2 rounded-md text-xs font-medium text-zinc-500 hover:bg-zinc-100 transition"
+          title="移除图片"
+        >
+          ✕图
+        </button>
+      )}
+      <input
+        ref={inputRef}
+        type="file"
+        accept="image/jpeg,image/png,image/webp,image/gif"
+        onChange={pickAndUpload}
+        className="hidden"
+      />
+    </>
   )
 }

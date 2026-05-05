@@ -12,7 +12,11 @@ export interface Expense {
   title: string
   amountCents: number
   payerId: string
+  // 谁点的"添加费用"，仅 creator 可删除/编辑（与 payerId 解耦：A 帮 B 付款时 A 仍是 creator）
+  creatorId: string
   participantIds: string[]
+  // 凭证图片相对 URL（形如 /uploads/<roomId>/<file>）；无图时不存在
+  imageUrl?: string
   createdAt: number
 }
 
@@ -20,6 +24,8 @@ export interface Expense {
 export interface Room {
   id: string
   name: string
+  // 房主 = 第一个加入房间的人，仅房主可踢人；空字符串表示无房主（仅旧数据兼容期短暂出现）
+  ownerId: string
   users: User[]
   expenses: Expense[]
   createdAt: number
@@ -37,6 +43,7 @@ export interface Transfer {
 export interface RoomState {
   id: string
   name: string
+  ownerId: string
   users: User[]
   expenses: Expense[]
   settlement: Transfer[]
